@@ -1,7 +1,7 @@
 # ========================================================
 # Stage 1: Dependency Installation (Virtual Environment)
 # ========================================================
-FROM python:3.12-slim AS builder
+FROM public.ecr.aws/docker/library/python:3.12-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -19,7 +19,7 @@ RUN pip install --upgrade pip && pip install -r requirements.txt
 # ========================================================
 # Stage 2: Minimal Non-Root Runtime Container
 # ========================================================
-FROM python:3.12-slim AS runner
+FROM public.ecr.aws/docker/library/python:3.12-slim AS runner
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
