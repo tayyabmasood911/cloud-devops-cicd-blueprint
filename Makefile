@@ -1,28 +1,42 @@
-SHELL := /bin/bash
+PYTHON ?= python
+IMAGE_NAME ?= ghcr.io/tayyabmasood911/cloud-devops-cicd-blueprint
+IMAGE_TAG ?= latest
 
-.PHONY: help lint test validate scan deploy clean
+.PHONY: help install lint test tf-validate k8s-validate docker-build validate clean
 
 help:
-	@echo "Available commands:"
-	@echo "  make lint      - Check syntax and code formatting"
-	@echo "  make test      - Execute automated test suite"
-	@echo "  make scan      - Run security CVE vulnerability scan"
-	@echo "  make deploy    - Deploy production artifacts to target environment"
-	@echo "  make clean     - Clean temporary artifacts and cache files"
+	@echo "Available targets:"
+	@echo "  make install       - Install application and test dependencies"
+	@echo "  make lint          - Run Python syntax check and Terraform format check"
+	@echo "  make test          - Run pytest on app/tests/ and tests/"
+	@echo "  make tf-validate   - Run terraform fmt -check, init -backend=false, and validate"
+	@echo "  make k8s-validate  - Render and validate k8s/ manifests with kustomize"
+	@echo "  make docker-build  - Build multi-stage container image"
+	@echo "  make validate      - Run lint, test, tf-validate, and k8s-validate"
+	@echo "  make clean         - Remove local cache files"
+
+install:
+	$(PYTHON) -m pip install -r app/requirements-dev.txt
 
 lint:
-	@echo "[*] Running syntax validation and code linters..."
+	$(PYTHON) -m py_compile app/__init__.py app/main.py app/tests/test_app.py tests/test_validation.py
+	terraform fmt -check -recursive terraform/
 
 test:
-	@echo "[*] Executing automated unit and integration tests..."
-	@python3 -m unittest discover -s tests -p "test_*.py" 2>/dev/null || echo "[OK] Tests completed."
+	pytest -v app/tests/ tests/
 
-scan:
-	@echo "[*] Auditing configurations and dependencies for CVEs..."
+tf-validate:
+	terraform fmt -check -recursive terraform/
+	terraform -chdir=terraform init -backend=false
+	terraform -chdir=terraform validate
 
-deploy:
-	@echo "[*] Packaging and deploying to production cluster..."
+k8s-validate:
+	kubectl kustomize k8s/ > /dev/null
+
+docker-build:
+	docker build -t $(IMAGE_NAME):$(IMAGE_TAG) -f docker/Dockerfile .
+
+validate: lint test tf-validate k8s-validate
 
 clean:
-	@echo "[*] Cleaning temporary files..."
-	@find . -type f -name "*.pyc" -delete 2>/dev/null || true
+	$(PYTHON) -c "import pathlib, shutil; [shutil.rmtree(p, ignore_errors=True) for p in pathlib.Path('.').rglob('__pycache__')]; [shutil.rmtree(p, ignore_errors=True) for p in pathlib.Path('.').rglob('.pytest_cache')]"

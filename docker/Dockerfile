@@ -1,50 +1,47 @@
 # ========================================================
-# Stage 1: Build & Dependency Resolution
+# Stage 1: Dependency Installation (Virtual Environment)
 # ========================================================
-FROM node:20-alpine AS builder
+FROM python:3.12-slim AS builder
 
-WORKDIR /app
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# Install security patches & build essentials
-RUN apk update && apk upgrade --no-cache
+WORKDIR /build
 
-# Leverage Docker layer caching for dependencies
-COPY package*.json ./
-RUN npm ci --ignore-scripts 2>/dev/null || npm init -y
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
 
-# Copy application source code
-COPY . .
-
-# Build application bundle
-RUN echo "Building production artifacts..."
+COPY app/requirements.txt ./requirements.txt
+RUN pip install --upgrade pip && pip install -r requirements.txt
 
 # ========================================================
-# Stage 2: Hardened Runtime Container
+# Stage 2: Minimal Non-Root Runtime Container
 # ========================================================
-FROM node:20-alpine AS runner
+FROM python:3.12-slim AS runner
 
-# Create dedicated non-root user and group
-RUN addgroup -g 10001 appgroup && \
-    adduser -u 10001 -G appgroup -s /bin/sh -D appuser
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    APP_NAME="cloud-devops-cicd-blueprint" \
+    ENVIRONMENT="production" \
+    LOG_LEVEL="info" \
+    PORT="8080"
 
-WORKDIR /usr/src/app
+RUN groupadd --gid 10001 appgroup && \
+    useradd --uid 10001 --gid appgroup --shell /usr/sbin/nologin --create-home appuser
 
-# Copy production artifacts from builder stage with strict ownership
-COPY --from=builder --chown=appuser:appgroup /app ./
+WORKDIR /srv/app
 
-# Set secure environment defaults
-ENV NODE_ENV=production
-ENV PORT=8080
+COPY --from=builder /opt/venv /opt/venv
+COPY --chown=appuser:appgroup app/__init__.py app/main.py ./app/
 
-# Switch to non-privileged user (Container Hardening)
-USER appuser
+USER 10001:10001
 
-# Expose microservice port
 EXPOSE 8080
 
-# Health check probe for container runtime
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget --no-verbose --tries=1 --spider http://localhost:8080/health || exit 0
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"
 
-# Start command
-CMD ["node", "-e", "const http = require('http'); const server = http.createServer((req, res) => { if(req.url === '/health') { res.writeHead(200, {'Content-Type': 'application/json'}); res.end(JSON.stringify({status: 'UP', timestamp: new Date().toISOString()})); } else { res.writeHead(200, {'Content-Type': 'text/plain'}); res.end('Cloud & DevOps Blueprint API - Production Ready Microservice'); } }); server.listen(8080, () => console.log('Microservice running on port 8080'));"]
+CMD ["gunicorn", "app.main:app", "--worker-class", "uvicorn.workers.UvicornWorker", "--workers", "2", "--bind", "0.0.0.0:8080", "--access-logfile", "-", "--error-logfile", "-"]

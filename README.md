@@ -1,132 +1,129 @@
-# :rocket: Cloud Devops Cicd Blueprint
+# Cloud DevOps CI/CD Blueprint
 
 <p align="center">
-  <img src="docs/images/architecture-white.jpg" alt="System Architecture Blueprint" width="100%" style="border-radius: 8px;" />
+  <img src="docs/images/architecture-white.jpg" alt="Cloud DevOps CI/CD Blueprint Architecture" width="100%" />
 </p>
 
-<div align="center">
+A reference repository combining a small Python FastAPI service, a multi-stage non-root Docker build, Kubernetes manifests (with Kustomize and NetworkPolicies), an AWS VPC Terraform configuration, and a GitHub Actions CI/CD workflow using OIDC for optional EKS deployment.
 
-[![Status](https://img.shields.io/badge/status-production--ready-brightgreen?style=for-the-badge&logo=git)]()
-[![Domain](https://img.shields.io/badge/domain-Cloud--Architecture--and--IaC-blueviolet?style=for-the-badge)]()
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
-[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg?style=for-the-badge&logo=github)](https://github.com/tayyabmasood911/cloud-devops-cicd-blueprint/pulls)
-[![Security Hardened](https://img.shields.io/badge/security-hardened-red?style=for-the-badge&logo=shield)]()
+> **Status & Honesty Note:** This is a template/blueprint repository. It has been validated locally (unit tests, manifest checks, Terraform format/validation). The Terraform VPC, EKS cluster, GHCR image publishing, Ingress TLS certificates, and AWS OIDC deployment **have not been live-deployed** from this repository.
 
-</div>
+## What Is Included
 
----
+- **`app/`**: FastAPI HTTP service (`app/main.py`) with `/`, `/healthz`, `/readyz`, and `/api/info`, pinned requirements (`app/requirements.txt`, `app/requirements-dev.txt`), and pytest unit tests (`app/tests/test_app.py`).
+- **`docker/`**: Multi-stage `python:3.12-slim` Dockerfile running Gunicorn + UvicornWorker as non-root user `10001:10001` on port `8080`, with a `HEALTHCHECK` against `/healthz`.
+- **`k8s/`**: Namespace (`cloud-blueprint` with restricted Pod Security labels), Deployment, Service, Ingress (`api.example.com` placeholder), HorizontalPodAutoscaler, default-deny NetworkPolicies (allowing TCP `8080` ingress from `ingress-nginx` and UDP/TCP `53` DNS egress to `kube-system`), and `kustomization.yaml`.
+- **`terraform/`**: AWS Multi-AZ VPC, 2 public and 2 private subnets, NAT Gateway, route tables, and security group (`terraform/main.tf`, `variables.tf`, `outputs.tf`). Note that the S3 remote state backend block is commented out until you supply your own bucket/table.
+- **`.github/workflows/ci-cd-pipeline.yml`**:
+  1. `test-and-validate`: Python syntax check, `pytest -v app/tests/ tests/`, and `kubectl kustomize k8s/`.
+  2. `terraform-validate`: `terraform fmt -check -recursive terraform/`, `terraform init -backend=false`, and `terraform validate`.
+  3. `docker-build-and-scan`: `docker build` and Trivy scan (`exit-code: '1'` on unfixed-filtered `CRITICAL` vulnerabilities).
+  4. `publish-image`: Pushes `ghcr.io/tayyabmasood911/cloud-devops-cicd-blueprint:<sha>` and `:latest` on `push` to `main`.
+  5. `deploy-eks`: Runs only when `github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.ENABLE_AWS_DEPLOY == 'true'`, authenticating via AWS OIDC (`aws-actions/configure-aws-credentials@v4`).
+- **`tests/test_validation.py`**: Static validation tests checking required files, YAML parsing, image/port consistency across Dockerfile/K8s/workflow, securityContext fields, NetworkPolicies, and absence of hardcoded keys.
 
-## :memo: Executive Summary
+## What Is Not Live-Deployed / Requires User Setup
 
-**Cloud Devops Cicd Blueprint** is an enterprise-grade production engineering implementation designed for mission-critical deployments. Built to meet stringent requirements for **99.99% availability**, zero-trust security boundaries, automated resilience, and seamless CI/CD delivery.
+- An AWS account, S3/DynamoDB backend for Terraform state, and provisioned VPC/EKS cluster.
+- GitHub Actions repository secret `AWS_DEPLOY_ROLE_ARN` and variables `ENABLE_AWS_DEPLOY=true` and `EKS_CLUSTER_NAME`.
+- An `ingress-nginx` controller, `cert-manager` ClusterIssuer (`letsencrypt-prod`), and a real domain replacing `api.example.com` in `k8s/ingress-hpa.yaml`.
+- Container image publishing to `ghcr.io/tayyabmasood911/cloud-devops-cicd-blueprint` (runs on GitHub Actions push to `main`).
 
-Key operational outcomes:
-- **Resilience:** Multi-zone high availability with automated fault detection and recovery.
-- **Scalability:** Elastic horizontal scaling responsive to real-time workload demand.
-- **Security:** Strict adherence to least-privilege RBAC, encrypted communications, and zero committed secrets.
-- **Maintainability:** Modular, declarative configuration aligned with cloud-native industry standards.
-
----
-
-## :building_construction: System Architecture
-
-```text
-+-------------------------------------------------------------------------------+
-|                       Cloud Devops Cicd Blueprint Architecture Blueprint                    |
-|                                                                               |
-|   [Client Ingress] ===> [API Gateway / Traffic Router (TLS 1.3 / mTLS)]       |
-|                                     |                                         |
-|                                     v                                         |
-|                         [Core Workload Cluster]                               |
-|                         (Multi-Replica / Multi-AZ)                            |
-|                                     |                                         |
-|                 +-------------------+-------------------+                     |
-|                 |                                       |                     |
-|                 v                                       v                     |
-|     [Persistence & Storage Layer]           [Observability & Telemetry Engine]|
-|      (Encrypted at Rest / KMS)              (Prometheus / OTLP / OpenSearch)  |
-+-------------------------------------------------------------------------------+
-```
-
----
-
-## :sparkles: Key Enterprise Capabilities
-
-- :zap: **High Availability & Fault Tolerance:** Eliminates single points of failure via multi-node redundancy and health check probes.
-- :shield: **Zero-Trust Security Posture:** Enforces non-root runtime environments, ephemeral credentials, and automated vulnerability scanning.
-- :chart_with_upwards_trend: **Elastic Autoscaling:** Dynamic resource provisioning based on custom throughput, memory pressure, and queue depth.
-- :mag: **Full-Stack Observability:** Standardized structured telemetry, metrics instrumentation, and distributed request tracing.
-- :package: **GitOps & CI/CD Automation:** Infrastructure and configuration managed declaratively with automated testing and continuous deployment.
-
----
-
-## :file_folder: Repository Directory Structure
+## Repository Structure
 
 ```text
 .
-|-- config/              # Declarative configuration and environment definitions
-|-- src/                 # Production source code and manifests
-|-- scripts/             # Operational automation, setup, and maintenance scripts
-|-- tests/               # Comprehensive validation and unit test suites
-|-- LICENSE              # MIT Open Source License
-`-- README.md            # Enterprise architectural documentation
+|-- .github/workflows/
+|   `-- ci-cd-pipeline.yml   # GitHub Actions CI/CD workflow
+|-- app/
+|   |-- __init__.py
+|   |-- main.py              # FastAPI app (/, /healthz, /readyz, /api/info)
+|   |-- requirements.txt     # Runtime dependencies
+|   |-- requirements-dev.txt # Dev/test dependencies
+|   `-- tests/
+|       `-- test_app.py      # Pytest tests for FastAPI endpoints
+|-- config/
+|   `-- production.env.example
+|-- docker/
+|   |-- .dockerignore
+|   `-- Dockerfile           # Multi-stage non-root Gunicorn/Uvicorn image
+|-- docs/images/             # Architecture diagrams
+|-- k8s/
+|   |-- deployment.yaml
+|   |-- ingress-hpa.yaml
+|   |-- kustomization.yaml
+|   |-- namespace.yaml
+|   |-- network-policy.yaml
+|   `-- service.yaml
+|-- terraform/
+|   |-- main.tf
+|   |-- outputs.tf
+|   `-- variables.tf
+|-- tests/
+|   `-- test_validation.py   # Manifest, image, port, and secret checks
+|-- LICENSE
+|-- Makefile
+|-- pyproject.toml
+|-- README.md
+`-- SECURITY.md
 ```
 
----
-
-## :zap: Quick Start & Deployment
+## Quick Start
 
 ### Prerequisites
-- Git `>= 2.40`
-- Docker Engine `>= 24.0` / Cloud CLI (AWS / GCP / Azure / Kubernetes)
+- Python `>= 3.12`
+- Docker Engine (for container builds)
+- Terraform `>= 1.5` (for `tf-validate`)
+- `kubectl` with Kustomize (for `k8s-validate`)
 
-### Deployment Steps
+### Local Commands
+
 ```bash
 # 1. Clone the repository
 git clone https://github.com/tayyabmasood911/cloud-devops-cicd-blueprint.git
 cd cloud-devops-cicd-blueprint
 
-# 2. Inspect and configure environment parameters
-cp config/example.env config/.env
+# 2. Install Python dependencies
+make install
 
-# 3. Validate configurations and syntax
-# Run linters, dry-run validations, or unit test suites
+# 3. Run unit tests and repository validation tests
+make test
 
-# 4. Deploy workloads / infrastructure
-# Execute deployment manifests or container runtime
+# 4. Run syntax, Terraform, and Kustomize checks
+make lint
+make tf-validate
+make k8s-validate
+
+# 5. Build the container image locally
+make docker-build
+
+# 6. Run the API locally
+uvicorn app.main:app --host 127.0.0.1 --port 8080 --reload
 ```
 
----
+## Configuration Reference
 
-## :gear: Configuration Reference
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `APP_NAME` | `cloud-devops-cicd-blueprint` | Service name returned in `/` and `/api/info` |
+| `APP_VERSION` | `1.0.0` | Version string returned in `/` and `/api/info` |
+| `APP_READY` | `true` | Controls `/readyz` response (`200` when true, `503` when `false`/`0`/`no`) |
+| `ENVIRONMENT` | `development` (`production` in Docker/K8s) | Environment label returned in API responses |
+| `LOG_LEVEL` | `info` | Log level label returned in `/api/info` |
+| `PORT` | `8080` | Container listening port |
 
-| Parameter | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `ENVIRONMENT` | string | `production` | Deployment environment target (`staging`, `production`) |
-| `LOG_LEVEL` | string | `info` | Structured logging verbosity (`debug`, `info`, `warn`, `error`) |
-| `METRICS_ENABLED` | boolean | `true` | Enables real-time Prometheus / OpenTelemetry telemetry export |
-| `TLS_MIN_VERSION` | string | `TLSv1.3` | Minimum allowable TLS protocol version for network traffic |
+## Security Notes
 
----
+- Container runs as UID/GID `10001` with no shell login (`/usr/sbin/nologin`).
+- Kubernetes Deployment sets `runAsNonRoot: true`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `seccompProfile: RuntimeDefault`, drops all capabilities, disables service account token automount, and mounts `/tmp` as `emptyDir`.
+- AWS deployment uses short-lived OIDC credentials rather than static IAM access keys.
+- Security disclosures: see [SECURITY.md](SECURITY.md).
 
-## :lock: Security, Compliance & Governance
-
-1. **Least-Privilege Execution:** Services run under restricted service accounts with zero root permissions.
-2. **Encrypted Data In-Flight & At-Rest:** AES-256 / KMS envelope encryption for persistent state and TLS 1.3 for network transport.
-3. **Automated Supply Chain Security:** All dependencies and container images verified against CVE databases using Trivy and Semgrep.
-4. **Zero-Secret Guarantee:** No hardcoded tokens, passwords, or private keys exist in this codebase.
-
----
-
-## :bust_in_silhouette: Author & Maintainer
+## Author
 
 **Tayyab Masood**  
-Cloud Solutions Architect & Senior DevOps Engineer  
-- :globe_with_meridians: **GitHub:** [@tayyabmasood911](https://github.com/tayyabmasood911)  
-- :scroll: **Certification:** AWS Certified Solutions Architect - Associate  
+- GitHub: [@tayyabmasood911](https://github.com/tayyabmasood911)
 
----
+## License
 
-## :page_facing_up: License
-
-This project is licensed under the **MIT License** - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
